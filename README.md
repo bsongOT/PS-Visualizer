@@ -18,7 +18,7 @@
 
 ## 예제
 
-[Demo](./demo.mp4)
+![Demo](./demo.gif)
 
 ## TODO
 
