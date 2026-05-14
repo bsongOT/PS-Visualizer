@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/javascript.min.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <iframe style="display: none;"></iframe>
+    <script src="./preprocess.js"></script>
+    <script>
+        function getCallerLine() {
+            const e = new Error();
+            const stack = e.stack.split("\n");
+            const callerLine = stack[stack.length - 2];
+            const match = callerLine.match(/:(\d+):\d+\)?$/);
+            return match ? parseInt(match[1], 10) : null;
+        }
+        async function receiveCode(e){
+            const file = e.target.files[0];
+            preprocess(await file.text());
+            e.target.remove();
+        }
+        function show(idx){
+            const ds = document.querySelector("#display");
+            const currentLine = document.querySelector(".code-current-line");
+            ds.innerHTML = "";
+            currentLine.style.top = `${(window.flow[idx].line + 2) * 23}px`;
+            document.querySelector(".step").textContent = `${idx + 1} / ${window.flow.length}`;
+
+            for (const f of window.flow[idx].variables){
+                if (f.value == null) continue;
+                if (window[`${f.key}__last_access`] <= idx) continue;
+                if (f.key.includes("#")){
+                    const idx = f.key.indexOf("#");
+                    const arrName = f.key.slice(0, idx);
+                    const arrIndex = Number(f.key.slice(idx + 1));
+                    document.querySelector(`.${arrName} div[data-index="${arrIndex}"] .value-cell`).classList.add(f.behavior);
+                    continue;
+                }
+                ds.insertAdjacentHTML("beforeend",
+                    `<div class="${f.key}">
+                        <span style="width: 180px; overflow: hidden; display: inline-block; padding: 4px 0 0 4px;">${f.key}</span>
+                        <span class="${f.value instanceof Array ? "array" : "common"} ${f.behavior}">${
+                            (() => {
+                                if (typeof f.value === "number") return f.value;
+                                if (typeof f.value === "boolean") return f.value;
+                                if (typeof f.value === "string") return f.value;
+                                if (f.value == null) return f.value;
+                                if (typeof f.value === "function") return "[[function]]";
+                                if (f.value instanceof Array){
+                                    const flowDict = Object.fromEntries(window.flow[idx].variables.map(et => [et.key, et.value]));
+                                    const pointers = window.settings?.[f.key]?.pointers?.map(pFunc => pFunc(flowDict)) ?? [];
+                                    
+                                    return (
+                                        `
+                                        <div class="array-column">
+                                            <span class="index-cell">index</span>
+                                            ${
+                                                (typeof f.value[0] === "boolean" || typeof f.value[0] === "number" || typeof f.value[0] === "string" || f.value[0] == null) 
+                                            ?
+                                            `<span class="value-cell"></span>` : 
+                                            `${Object.keys(f.value[0]).map(oKey => `<span class="value-cell">${oKey}</span>`).join("")}`
+                                            }
+                                        </div>
+                                        ${f.value.map((v, idxx, arr) => [v, idxx, idxx !== 0 && !(window[`_${f.key}__get`][idxx - 1] - 1 <= idx) && !(window[`_${f.key}__set`][idxx - 1] - 1 <= idx)])
+                                            .filter((tu) => tu[1] === 0 || tu[1] === f.value.length - 1 || window[`_${f.key}__get`][tu[1]] - 1 <= idx || window[`_${f.key}__set`][tu[1]] - 1 <= idx)
+                                            .map(([v, idxx, mustReduce]) => `
+                                                ${mustReduce ? `
+                                                <div class="array-column collapse">
+                                                    ${
+                                                    (typeof v === "boolean" || typeof v === "number" || typeof v === "string" || v == null) 
+                                                    ?
+                                                    `<span>...</span>
+                                                    <span>...</span>` :
+                                                    new Array(Object.entries(v).length + 1).fill("<span>...</span>").join("")
+                                                    }
+                                                </div>` : ""}
+                                                <div class="array-column" data-index="${idxx}">
+                                                    <span class="index-cell">${idxx}</span>
+                                                    ${
+                                                    (typeof v === "boolean" || typeof v === "number" || typeof v === "string" || v == null)
+                                                    ?
+                                                    `<span class="value-cell">${v}</span>` :
+                                                    Object.entries(v).map(([_, vValue]) => (
+                                                        `<span class="value-cell">${vValue}</span>`   
+                                                    )).join("")
+                                                    }
+                                                    ${pointers.includes(idxx) ? `<span class="array-pointer">↑</span>` : ""}
+                                                </div>
+                                            `).join("")}
+                                        `
+                                    );
+                                }
+                            })()
+                        }</span>
+                    </div>`
+                )
+            }
+        }
+        function timeTableViewHTML(arr, flowIdx, options){
+            const {startKey, endKey, nowStripe, specials, viewSize} = options;
+            const times = [...arr.map(el => el[startKey]), ...arr.map(el => el[endKey])];
+            const nowStripeValue = window.flow[flowIdx].variables.find(va => va.key === nowStripe).value;
+            const focusStart = viewSize * Math.floor(nowStripeValue / viewSize);
+            const minTime = options.min + focusStart;
+            const maxTime = options.max;
+            const viewMaxTime = minTime + viewSize;
+            const getSpecialsTime = s => window.flow[flowIdx].variables.find(va => va.key === s.from).value
+            const calcPos = tt => `${100 * (tt - minTime) / viewSize}%`
+            return `
+                <div class="time-table">
+                    <div class="time-index-container">
+                        ${arr
+                        .map((el, index) => ({el, index}))
+                        .filter(({el}) => !(minTime >= el[endKey] || viewMaxTime <= el[startKey]))
+                        .map(({index}) => `
+                            ${index >= 1 && (minTime >= arr[index - 1][endKey] || viewMaxTime <= arr[index - 1][startKey])
+                             ? `<span class="time-index">ⵗ</span>` : ""}
+                            <span class="time-index">${index}</span>
+                        `).join("")}
+                        ${specials ? specials.map(s => `<span class="time-index">${s.name}</span>`).join("") : ""}
+                    </div>
+                    <div class="time-container">
+                        <div class="schedule-container">
+                            ${arr
+                            .map((el, index) => ({el, index}))
+                            .filter(({el}) => !(minTime >= el[endKey] || viewMaxTime <= el[startKey]))
+                            .map(({el, index}) => `
+                            ${index >= 1 && (minTime >= arr[index - 1][endKey] || viewMaxTime <= arr[index - 1][startKey])
+                             ? `
+                            <div class="schedule"><div class="schedule-area-wrapper"></div></div>` 
+                            : ""}
+                            <div class="schedule">
+                                <div class="schedule-area-wrapper">
+                                    <div class="schedule-area" style="left: ${calcPos(el[startKey])};width: calc(${calcPos(el[endKey])} - ${calcPos(el[startKey])});"></div>
+                                </div>
+                            </div>
+                            `).join("")}
+                            ${specials ? specials.map(s => `
+                            <div class="schedule special">
+                                <div class="schedule-area-wrapper">
+                                    <div class="schedule-area" style="left: ${calcPos(getSpecialsTime(s))};width: calc(${calcPos(s.duration)} - ${calcPos(0)});"></div>
+                                </div>
+                            </div>
+                            `).join("") : ""}
+                        </div>
+                        <div class="now-stripe" style="left: ${calcPos(nowStripeValue)}"></div>
+                    </div>
+                </div>
+            `
+        }
+        let curr = 0;
+        document.onkeyup = e => {
+            if (e.code === "KeyQ" && curr >= 100) curr -= 100;
+            else if (e.code === "KeyE" && curr <= window.flow.length - 101) curr += 100;
+            else if (e.code === "KeyA" && curr >= 10) curr -= 10;
+            else if (e.code === "KeyD" && curr <= window.flow.length - 11) curr += 10;
+            else if (e.code === "ArrowLeft" && curr > 0) curr--;
+            else if (e.code === "ArrowRight" && curr < window.flow.length - 1) curr++;
+            show(curr);
+        }
+    </script>
+    <div id="main">
+        <input type="file" onchange="receiveCode(event)">
+        <div id="display"></div>
+        <div class="step">1 / 1</div>
+    </div>
+    <pre class="code-container">
+        <div class="code-current-line"></div>
+        <code id="code" class="language-javascript"></code>
+    </pre>
+</body>
+</html>
